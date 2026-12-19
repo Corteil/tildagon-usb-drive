@@ -155,7 +155,7 @@ class UsbDriveApp(app.App):
         if self.state == "start":
             self._start()
         elif self.state == "sharing" and self.msc.ejected:
-            self._stop("Ejected\nReturned to badge")
+            self._stop("Returned to badge")
         if self.msc and self.msc.busy != self.seen:
             self.seen = self.msc.busy
             self.blink = 200
