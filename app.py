@@ -50,6 +50,19 @@ def usb_normal():
         usbd.active(True)          # whatever happened, never leave USB off
 
 
+def wrap(text, width_of, max_width):
+    """Split text into lines no wider than max_width (a long word keeps its own line)."""
+    rows = []
+    for part in text.split("\n"):              # a newline always starts a line
+        start = len(rows)
+        for word in part.split():
+            if len(rows) > start and width_of(rows[-1] + " " + word) <= max_width:
+                rows[-1] += " " + word
+            else:
+                rows.append(word)
+    return rows or [""]
+
+
 def size_text(n):
     for unit in ("B", "KB", "MB", "GB"):
         if n < 1024 or unit == "GB":
@@ -124,7 +137,7 @@ class UsbDriveApp(app.App):
         if BUTTON_TYPES["CANCEL"] in button:
             if self.state == "sharing":
                 if self.confirm or self.msc.ejected:
-                    self._stop("Card back on the badge")
+                    self._stop("Card back\non the badge")
                 else:
                     self.confirm = True
             else:
@@ -142,7 +155,7 @@ class UsbDriveApp(app.App):
         if self.state == "start":
             self._start()
         elif self.state == "sharing" and self.msc.ejected:
-            self._stop("Ejected: card back on the badge")
+            self._stop("Ejected\nCard back\non the badge")
         if self.msc and self.msc.busy != self.seen:
             self.seen = self.msc.busy
             self.blink = 200
@@ -175,14 +188,18 @@ class UsbDriveApp(app.App):
                 line("Eject on the computer", 66, MUTED, 14)
                 line("or F to stop", 84, MUTED, 14)
         else:
-            line(self.msg, -20, BAD if self.state == "nocard" else OK, 18)
+            ctx.font_size = 18
+            rows = wrap(self.msg, lambda t: ctx.text_width(t), 170)
+            y = -20 - (len(rows) - 1) * 11
+            for i, row in enumerate(rows):
+                line(row, y + i * 22, BAD if self.state == "nocard" else OK, 18)
             line("C: share the card", 30, MUTED, 15)
             line("F: leave", 52, MUTED, 15)
         ctx.restore()
 
     def minimise(self):
         if self.state == "sharing":
-            self._stop("Card back on the badge")
+            self._stop("Card back\non the badge")
         super().minimise()
 
 
