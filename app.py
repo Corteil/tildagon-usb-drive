@@ -2,6 +2,7 @@
 as a USB drive it can read and write. The badge lets go of the card meanwhile."""
 import machine
 import math
+import time
 import vfs
 
 import app
@@ -76,7 +77,8 @@ BLUE = (0, 80, 255)
 ORANGE = (255, 90, 0)
 AMBER = (200, 120, 0)
 RED = (200, 0, 0)
-DONE_MS = 2000                 # green after sharing ends, then the usual pattern
+DONE_MS = 2000
+ACTIVE_MS = 500                # lights stay on this long after a command                 # green after sharing ends, then the usual pattern
 
 
 def ring(state, confirm=False, bad=False, activity=0, writing=False, step=0, done_ms=0):
@@ -160,7 +162,8 @@ class UsbDriveApp(app.App):
         self.writing = False
         self.last_written = 0
         self.step = 0              # spinning light position
-        self.spin_ms = 0
+        self.flash = 0             # port LED on/off phase
+        self.active_at = None      # when the computer last sent a command
         self.done_ms = 0
         self.leds = None           # what the ring shows now
         self.ring_held = False     # have we paused the badge's LED pattern?
@@ -249,20 +252,22 @@ class UsbDriveApp(app.App):
             self._start()
         elif self.state == "sharing" and self.msc.ejected:
             self._stop("Ejected:\nreturned to\nbadge control")
+        # Timed by the clock: during a copy the card and USB work leave this
+        # only a turn every few hundred ms, so counting down by delta lost it.
+        now = time.ticks_ms()
         m = self.msc
         if m and m.busy != self.seen:
             self.seen = m.busy
-            self.blink = 200
+            self.active_at = now
             if m.written_bytes != self.last_written:
                 self.last_written = m.written_bytes
                 self.writing = True
             elif m.read_bytes:
                 self.writing = False
-        self.blink = max(0, self.blink - delta)
-        self.spin_ms += delta
-        if self.spin_ms >= 60:
-            self.spin_ms = 0
-            self.step = (self.step + 1) % 12
+        busy = self.active_at is not None and time.ticks_diff(now, self.active_at) < ACTIVE_MS
+        self.blink = 1 if busy else 0
+        self.step = (now // 70) % 12
+        self.flash = (now // 150) % 2
         self.done_ms += delta
         self._show_ring()
         return True
@@ -270,7 +275,7 @@ class UsbDriveApp(app.App):
     def _show_ring(self):
         bad = self.bad or (self.state == "sharing" and m_err(self.msc) is not None)
         leds = ring(self.state, self.confirm, bad, self.blink, self.writing, self.step, self.done_ms)
-        port_c = port_led(self.state, self.blink, self.writing, self.step) if self.port else None
+        port_c = port_led(self.state, self.blink, self.writing, self.flash) if self.port else None
         if leds == self.leds and port_c == self.port_c:
             return
         self.leds, self.port_c = leds, port_c
