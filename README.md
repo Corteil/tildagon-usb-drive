@@ -1,0 +1,49 @@
+# USB Drive
+
+A Tildagon badge app that shares the badge's SD card with a computer as a USB
+drive, over the same USB-C port as the REPL. The computer can read and write
+the card like any USB stick.
+
+## Use
+
+1. Plug the badge into the computer (the REPL port) with an SD card in.
+2. Open **USB Drive**. It shows **SD card on USB** and the card appears on the
+   computer.
+3. When you're done, **eject the drive on the computer**. The app puts the card
+   back on the badge by itself.
+
+| Button | Does |
+|---|---|
+| F (cancel) | Stop sharing. If the computer hasn't ejected the drive yet it asks first: press F again to stop anyway |
+| C (confirm) | Share the card again |
+
+The badge lets go of the card while it is shared (it is unmounted at
+`/sdcard`), because two computers writing one FAT card at once corrupts it.
+Close any app that is using the card (an MP3 playing from it, say) first.
+
+The REPL keeps working while the card is shared: the badge shows up as a
+serial port and a drive together.
+
+## Notes
+
+- Works with the SD hexpansion (card at `/sdcard`) and any SD hexpansion whose
+  app keeps a `machine.SDCard` (`/sdcard_1`, ...).
+- Speed is USB full speed handled in Python: roughly a few hundred KB/s.
+- Only the SD card: the badge's own flash is LittleFS, which computers can't
+  read. (CircuitPython can show its flash because it formats it as FAT.)
+- Needs firmware with `machine.USBDevice` (MicroPython 1.23 or later).
+
+## How it works
+
+`msc.py` is a USB mass storage interface (bulk-only transport, the SCSI
+commands computers use: INQUIRY, READ CAPACITY, READ(10), WRITE(10), MODE
+SENSE, REQUEST SENSE, START STOP UNIT for eject, ...) on top of MicroPython's
+runtime USB device. `usbcore.py` is micropython-lib's `usb.device.core`
+(MIT, Angus Gratton), bundled because the firmware doesn't include it.
+
+`tests/test_msc.py` plays the computer's side against a RAM disk:
+`python3 tests/test_msc.py`.
+
+## Licence
+
+MIT, see LICENSE.

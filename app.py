@@ -1,0 +1,179 @@
+"""USB Drive: share the badge's SD card with a computer over the REPL USB port,
+as a USB drive it can read and write. The badge lets go of the card meanwhile."""
+import machine
+import vfs
+
+import app
+from events.input import BUTTON_TYPES, ButtonDownEvent
+from system.eventbus import eventbus
+
+from . import usbcore
+from .msc import MSC
+
+SD_PREFIX = "/sdcard"
+
+TEXT = (1, 1, 1)
+MUTED = (0.62, 0.62, 0.68)
+OK = (0.2, 0.9, 0.4)
+WARN = (1.0, 0.7, 0.1)
+BAD = (1.0, 0.35, 0.35)
+
+
+def find_card():
+    """(SDCard, mount point, owner app) for a mounted SD card, or None.
+    The SD hexpansion's app keeps its card in `.sd`; any app holding an SDCard
+    is looked at, so other SD hexpansions work too."""
+    points = sorted(p for _fs, p in vfs.mount()
+                    if p == SD_PREFIX or p.startswith(SD_PREFIX + "_"))
+    if not points:
+        return None
+    try:
+        from system.scheduler import scheduler
+        apps = scheduler.apps
+    except Exception:
+        apps = []
+    for a in apps:
+        for v in getattr(a, "__dict__", {}).values():
+            if isinstance(v, machine.SDCard):
+                return v, points[0], a
+    return None
+
+
+def size_text(n):
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return ("%d %s" if unit == "B" else "%.1f %s") % (n, unit)
+        n /= 1024
+
+
+class UsbDriveApp(app.App):
+    def __init__(self):
+        super().__init__()
+        self.state = "start"       # start, nocard, sharing, done
+        self.msg = ""
+        self.msc = None
+        self.card = None           # (sd, mount point, owner app)
+        self.owner_flags = None
+        self.confirm = False       # F pressed once without an eject
+        self.blink = 0
+        self.seen = 0
+        eventbus.on(ButtonDownEvent, self._down, self)
+
+    # ---- sharing ------------------------------------------------------------
+
+    def _start(self):
+        self.confirm = False
+        card = find_card()
+        if card is None:
+            self.state, self.msg = "nocard", "No SD card found"
+            return
+        sd, point, owner = card
+        try:
+            blocks = sd.ioctl(4, 0)
+        except Exception:
+            blocks = sd.info()[0] // 512
+        try:
+            vfs.umount(point)      # the badge lets go: never both at once
+        except OSError as e:
+            self.state, self.msg = "nocard", "Card busy (%s)" % e
+            return
+        self.owner_flags = {k: getattr(owner, k) for k in ("mounted", "automount")
+                            if hasattr(owner, k)}
+        for k in self.owner_flags:
+            setattr(owner, k, False)          # so it does not remount the card
+        self.card = card
+        self.msc = MSC(sd, blocks)
+        usbd = machine.USBDevice()
+        usbcore.get().init(self.msc, builtin_driver=usbd.BUILTIN_CDC,
+                           device_class=0xEF, device_subclass=2, device_protocol=1)
+        self.state = "sharing"
+
+    def _stop(self, why):
+        usbd = machine.USBDevice()
+        usbd.active(False)
+        usbd.builtin_driver = usbd.BUILTIN_DEFAULT
+        usbd.config(usbd.BUILTIN_DEFAULT.desc_dev, usbd.BUILTIN_DEFAULT.desc_cfg)
+        usbd.active(True)
+        sd, point, owner = self.card
+        try:
+            vfs.mount(sd, point)
+            self.msg = why
+        except OSError as e:
+            self.msg = "Remount failed (%s)" % e
+        for k, v in (self.owner_flags or {}).items():
+            setattr(owner, k, v)
+        if hasattr(owner, "mounted"):
+            owner.mounted = point in [p for _fs, p in vfs.mount()]
+        self.card = None
+        self.state = "done"
+
+    # ---- input --------------------------------------------------------------
+
+    def _down(self, event):
+        button = event.button
+        if BUTTON_TYPES["CANCEL"] in button:
+            if self.state == "sharing":
+                if self.confirm or self.msc.ejected:
+                    self._stop("Card back on the badge")
+                else:
+                    self.confirm = True
+            else:
+                self.state = "start"
+                self.minimise()
+        elif BUTTON_TYPES["CONFIRM"] in button:
+            if self.state == "sharing":
+                self.confirm = False
+            else:
+                self._start()
+
+    # ---- running ------------------------------------------------------------
+
+    def update(self, delta):
+        if self.state == "start":
+            self._start()
+        elif self.state == "sharing" and self.msc.ejected:
+            self._stop("Ejected: card back on the badge")
+        if self.msc and self.msc.busy != self.seen:
+            self.seen = self.msc.busy
+            self.blink = 200
+        self.blink = max(0, self.blink - delta)
+        return True
+
+    def draw(self, ctx):
+        ctx.save()
+        ctx.rgb(0, 0, 0).rectangle(-120, -120, 240, 240).fill()
+        ctx.text_align = ctx.CENTER
+        ctx.text_baseline = ctx.MIDDLE
+
+        def line(text, y, colour=TEXT, size=18):
+            ctx.font_size = size
+            ctx.rgb(*colour).move_to(0, y).text(text)
+
+        line("USB Drive", -80, MUTED, 20)
+        if self.state == "sharing":
+            m = self.msc
+            line("SD card on USB", -45, OK if self.blink else TEXT, 24)
+            line(size_text(m.blocks * 512), -18, MUTED)
+            line("Read " + size_text(m.read_bytes), 10)
+            line("Written " + size_text(m.written_bytes), 32)
+            if m.error:
+                line("Error: %s" % m.error, 54, BAD, 14)
+            if self.confirm:
+                line("Not ejected!", 62, WARN)
+                line("F again: stop anyway", 84, WARN, 14)
+            else:
+                line("Eject on the computer", 66, MUTED, 14)
+                line("or F to stop", 84, MUTED, 14)
+        else:
+            line(self.msg, -20, BAD if self.state == "nocard" else OK, 18)
+            line("C: share the card", 30, MUTED, 15)
+            line("F: leave", 52, MUTED, 15)
+        ctx.restore()
+
+    def minimise(self):
+        if self.state == "sharing":
+            self._stop("Card back on the badge")
+        super().minimise()
+
+
+__app_export__ = UsbDriveApp
