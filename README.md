@@ -28,6 +28,9 @@ The LEDs show what is happening:
 | Green for 2 seconds | Returned to badge control |
 | Red | No SD card, card busy, or an error |
 
+The LED by the SD hexpansion's port flashes blue while the computer reads and
+orange while it writes.
+
 If the LEDs are turned off (Settings > Pattern: off), the app leaves them off
 and draws the same colours as a ring round the edge of the screen.
 

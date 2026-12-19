@@ -4,7 +4,7 @@ import os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 tree = ast.parse(open(os.path.join(ROOT, "app.py")).read())
-keep = [n for n in tree.body if (isinstance(n, ast.FunctionDef) and n.name == "ring") or
+keep = [n for n in tree.body if (isinstance(n, ast.FunctionDef) and n.name in ("ring", "port_led")) or
         (isinstance(n, ast.Assign) and n.targets[0].id in
          ("DIM_GREEN", "GREEN", "BLUE", "ORANGE", "AMBER", "RED", "DONE_MS"))]
 ns = {}
@@ -23,6 +23,13 @@ assert ring("done", done_ms=500) == [ns["GREEN"]] * 12
 assert ring("done", done_ms=ns["DONE_MS"]) is None                    # pattern back
 assert ring("done", bad=True, done_ms=9999) == [ns["RED"]] * 12
 assert ring("start") is None
+
+port = ns["port_led"]
+assert port("sharing") == (0, 0, 0)                                   # idle: off
+assert port("sharing", activity=200, step=4) == ns["BLUE"]            # reading: flashes
+assert port("sharing", activity=200, step=5) == (0, 0, 0)
+assert port("sharing", activity=200, writing=True, step=0) == ns["ORANGE"]
+assert port("done") is None and port("nocard") is None                # the badge's own
 
 # LEDs off (Settings > Pattern: off) means the ring goes on the screen
 import sys

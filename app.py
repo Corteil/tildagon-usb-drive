@@ -125,6 +125,16 @@ def draw_ring(ctx, leds):
         ctx.arc(0, 0, 114, a - step / 2 + 0.04, a + step / 2 - 0.04, False).stroke()
 
 
+def port_led(state, activity=0, writing=False, step=0):
+    """The SD hexpansion's port LED: flashes blue (read) or orange (write)
+    while the computer uses the card, off while idle, None = the badge's own."""
+    if state != "sharing":
+        return None
+    if activity and step % 2 == 0:
+        return ORANGE if writing else BLUE
+    return (0, 0, 0)
+
+
 def size_text(n):
     for unit in ("B", "KB", "MB", "GB"):
         if n < 1024 or unit == "GB":
@@ -154,6 +164,8 @@ class UsbDriveApp(app.App):
         self.done_ms = 0
         self.leds = None           # what the ring shows now
         self.ring_held = False     # have we paused the badge's LED pattern?
+        self.port = None
+        self.port_c = None         # what the port LED shows now
         self.on_screen = leds_off()  # LEDs turned off: show the ring on screen
         self.seen = 0
         eventbus.on(ButtonDownEvent, self._down, self)
@@ -183,6 +195,8 @@ class UsbDriveApp(app.App):
         for k in self.owner_flags:
             setattr(owner, k, False)          # so it does not remount the card
         self.card = card
+        config = getattr(owner, "config", None)
+        self.port = getattr(config, "port", None)       # the SD hexpansion's port, 1-6
         self.msc = MSC(sd, blocks)
         usbd = machine.USBDevice()
         usbcore.get().init(self.msc, builtin_driver=usbd.BUILTIN_CDC,
@@ -256,23 +270,27 @@ class UsbDriveApp(app.App):
     def _show_ring(self):
         bad = self.bad or (self.state == "sharing" and m_err(self.msc) is not None)
         leds = ring(self.state, self.confirm, bad, self.blink, self.writing, self.step, self.done_ms)
-        if leds == self.leds:
+        port_c = port_led(self.state, self.blink, self.writing, self.step) if self.port else None
+        if leds == self.leds and port_c == self.port_c:
             return
-        self.leds = leds
-        if self.on_screen or tildagonos is None:
-            return                 # drawn on the screen instead
-        if leds is None:
+        self.leds, self.port_c = leds, port_c
+        if tildagonos is None:
+            return
+        hw_ring = None if self.on_screen else leds  # LEDs off: ring drawn on screen
+        if hw_ring is None and port_c is None:
             self._release_ring()
             return
         if not self.ring_held:
-            eventbus.emit(PatternDisable())
+            eventbus.emit(PatternDisable())          # pauses the pattern and the port LEDs
             self.ring_held = True
-        for i, c in enumerate(leds):
-            tildagonos.leds[i + 1] = c
+        for i in range(12):
+            tildagonos.leds[i + 1] = hw_ring[i] if hw_ring else (0, 0, 0)
+        if self.port and 1 <= self.port <= 6:
+            tildagonos.leds[12 + self.port] = port_c or (0, 0, 0)
         tildagonos.leds.write()
 
     def _release_ring(self):
-        self.leds = None
+        self.port_c = None
         if self.ring_held and tildagonos is not None:
             for i in range(1, 13):
                 tildagonos.leds[i] = (0, 0, 0)
