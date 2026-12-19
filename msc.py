@@ -11,7 +11,7 @@ except ImportError:
 from .usbcore import Interface
 
 BLOCK = 512
-CHUNK = 16                       # blocks moved per USB transfer (8 KB)
+CHUNK = 8                        # blocks per USB transfer: 4 KB works, 8 KB stalls the badge
 _PACKET = const(64)              # full-speed bulk packet
 
 _CBW_SIG = const(0x43425355)
