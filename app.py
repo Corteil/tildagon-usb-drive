@@ -7,6 +7,12 @@ import app
 from events.input import BUTTON_TYPES, ButtonDownEvent
 from system.eventbus import eventbus
 
+try:
+    from system.patterndisplay.events import PatternDisable, PatternEnable
+    from tildagonos import tildagonos
+except ImportError:            # off the badge
+    tildagonos = None
+
 from . import usbcore
 from .msc import MSC
 
@@ -63,11 +69,43 @@ def wrap(text, width_of, max_width):
     return rows or [""]
 
 
+DIM_GREEN = (0, 40, 0)
+GREEN = (0, 200, 0)
+BLUE = (0, 80, 255)
+ORANGE = (255, 90, 0)
+AMBER = (200, 120, 0)
+RED = (200, 0, 0)
+DONE_MS = 2000                 # green after sharing ends, then the usual pattern
+
+
+def ring(state, confirm=False, bad=False, activity=0, writing=False, step=0, done_ms=0):
+    """The 12 ring colours for the app's state, or None to give the LEDs back
+    to the badge's own pattern."""
+    if state == "nocard" or bad:
+        return [RED] * 12
+    if state == "done":
+        return [GREEN] * 12 if done_ms < DONE_MS else None
+    if state != "sharing":
+        return None
+    if confirm:
+        return [AMBER] * 12
+    leds = [DIM_GREEN] * 12
+    if activity:               # a light going round, like a disk light
+        head = ORANGE if writing else BLUE
+        for k in range(3):
+            leds[(step - k) % 12] = tuple(c >> k for c in head)
+    return leds
+
+
 def size_text(n):
     for unit in ("B", "KB", "MB", "GB"):
         if n < 1024 or unit == "GB":
             return ("%d %s" if unit == "B" else "%.1f %s") % (n, unit)
         n /= 1024
+
+
+def m_err(m):
+    return m.error if m else None
 
 
 class UsbDriveApp(app.App):
@@ -80,6 +118,14 @@ class UsbDriveApp(app.App):
         self.owner_flags = None
         self.confirm = False       # F pressed once without an eject
         self.blink = 0
+        self.bad = False           # the last stop went wrong
+        self.writing = False
+        self.last_written = 0
+        self.step = 0              # spinning light position
+        self.spin_ms = 0
+        self.done_ms = 0
+        self.leds = None           # what the ring shows now
+        self.ring_held = False     # have we paused the badge's LED pattern?
         self.seen = 0
         eventbus.on(ButtonDownEvent, self._down, self)
 
@@ -87,6 +133,7 @@ class UsbDriveApp(app.App):
 
     def _start(self):
         self.confirm = False
+        self.bad = False
         card = find_card()
         if card is None:
             self.state, self.msg = "nocard", "No SD card found"
@@ -113,22 +160,24 @@ class UsbDriveApp(app.App):
         self.state = "sharing"
 
     def _stop(self, why):
+        self.bad = False
         try:
             usb_normal()
         except Exception as e:
-            why = "USB: %s" % e
+            why, self.bad = "USB: %s" % e, True
         sd, point, owner = self.card
         try:
             vfs.mount(sd, point)
             self.msg = why
         except OSError as e:
-            self.msg = "Remount failed (%s)" % e
+            self.msg, self.bad = "Remount failed (%s)" % e, True
         for k, v in (self.owner_flags or {}).items():
             setattr(owner, k, v)
         if hasattr(owner, "mounted"):
             owner.mounted = point in [p for _fs, p in vfs.mount()]
         self.card = None
         self.state = "done"
+        self.done_ms = 0
 
     # ---- input --------------------------------------------------------------
 
@@ -156,11 +205,48 @@ class UsbDriveApp(app.App):
             self._start()
         elif self.state == "sharing" and self.msc.ejected:
             self._stop("Ejected:\nreturned to\nbadge control")
-        if self.msc and self.msc.busy != self.seen:
-            self.seen = self.msc.busy
+        m = self.msc
+        if m and m.busy != self.seen:
+            self.seen = m.busy
             self.blink = 200
+            if m.written_bytes != self.last_written:
+                self.last_written = m.written_bytes
+                self.writing = True
+            elif m.read_bytes:
+                self.writing = False
         self.blink = max(0, self.blink - delta)
+        self.spin_ms += delta
+        if self.spin_ms >= 60:
+            self.spin_ms = 0
+            self.step = (self.step + 1) % 12
+        self.done_ms += delta
+        self._show_ring()
         return True
+
+    def _show_ring(self):
+        bad = self.bad or (self.state == "sharing" and m_err(self.msc) is not None)
+        leds = ring(self.state, self.confirm, bad, self.blink, self.writing, self.step, self.done_ms)
+        if leds == self.leds or tildagonos is None:
+            return
+        self.leds = leds
+        if leds is None:
+            self._release_ring()
+            return
+        if not self.ring_held:
+            eventbus.emit(PatternDisable())
+            self.ring_held = True
+        for i, c in enumerate(leds):
+            tildagonos.leds[i + 1] = c
+        tildagonos.leds.write()
+
+    def _release_ring(self):
+        self.leds = None
+        if self.ring_held and tildagonos is not None:
+            for i in range(1, 13):
+                tildagonos.leds[i] = (0, 0, 0)
+            tildagonos.leds.write()
+            eventbus.emit(PatternEnable())
+        self.ring_held = False
 
     def draw(self, ctx):
         ctx.save()
@@ -201,6 +287,7 @@ class UsbDriveApp(app.App):
     def minimise(self):
         if self.state == "sharing":
             self._stop("Returned to\nbadge control")
+        self._release_ring()
         super().minimise()
 
 

@@ -17,6 +17,17 @@ the card like any USB stick.
 | F (cancel) | Stop sharing. If the computer hasn't ejected the drive yet it asks first: press F again to stop anyway |
 | C (confirm) | Share the card again |
 
+The LEDs show what is happening:
+
+| LEDs | Means |
+|---|---|
+| Dim green | Connected, nothing moving |
+| Blue light going round | The computer is reading |
+| Orange light going round | The computer is writing: eject before unplugging |
+| Amber | Not ejected: F again stops anyway |
+| Green for 2 seconds | Returned to badge control |
+| Red | No SD card, card busy, or an error |
+
 The badge lets go of the card while it is shared (it is unmounted at
 `/sdcard`), because two computers writing one FAT card at once corrupts it.
 Close any app that is using the card (an MP3 playing from it, say) first.

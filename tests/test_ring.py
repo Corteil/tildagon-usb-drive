@@ -1,0 +1,26 @@
+"""LED ring colours for each state. Run: python3 tests/test_ring.py"""
+import ast
+import os
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+tree = ast.parse(open(os.path.join(ROOT, "app.py")).read())
+keep = [n for n in tree.body if (isinstance(n, ast.FunctionDef) and n.name == "ring") or
+        (isinstance(n, ast.Assign) and n.targets[0].id in
+         ("DIM_GREEN", "GREEN", "BLUE", "ORANGE", "AMBER", "RED", "DONE_MS"))]
+ns = {}
+exec(compile(ast.Module(keep, []), "app.py", "exec"), ns)
+ring = ns["ring"]
+
+assert ring("sharing") == [ns["DIM_GREEN"]] * 12                      # idle
+r = ring("sharing", activity=200, step=5)
+assert r[5] == ns["BLUE"] and r[4][2] == ns["BLUE"][2] >> 1 and r[6] == ns["DIM_GREEN"]
+r = ring("sharing", activity=200, writing=True, step=0)
+assert r[0] == ns["ORANGE"] and r[11][0] == ns["ORANGE"][0] >> 1     # wraps round
+assert ring("sharing", confirm=True) == [ns["AMBER"]] * 12
+assert ring("sharing", bad=True) == [ns["RED"]] * 12
+assert ring("nocard") == [ns["RED"]] * 12
+assert ring("done", done_ms=500) == [ns["GREEN"]] * 12
+assert ring("done", done_ms=ns["DONE_MS"]) is None                    # pattern back
+assert ring("done", bad=True, done_ms=9999) == [ns["RED"]] * 12
+assert ring("start") is None
+print("ok ring")
