@@ -137,7 +137,7 @@ class UsbDriveApp(app.App):
         if BUTTON_TYPES["CANCEL"] in button:
             if self.state == "sharing":
                 if self.confirm or self.msc.ejected:
-                    self._stop("Card back\non the badge")
+                    self._stop("Returned to badge")
                 else:
                     self.confirm = True
             else:
@@ -155,7 +155,7 @@ class UsbDriveApp(app.App):
         if self.state == "start":
             self._start()
         elif self.state == "sharing" and self.msc.ejected:
-            self._stop("Ejected\nCard back\non the badge")
+            self._stop("Ejected\nReturned to badge")
         if self.msc and self.msc.busy != self.seen:
             self.seen = self.msc.busy
             self.blink = 200
@@ -199,7 +199,7 @@ class UsbDriveApp(app.App):
 
     def minimise(self):
         if self.state == "sharing":
-            self._stop("Card back\non the badge")
+            self._stop("Returned to badge")
         super().minimise()
 
 
