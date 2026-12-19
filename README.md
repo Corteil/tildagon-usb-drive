@@ -42,7 +42,8 @@ serial port and a drive together.
 
 - Works with the SD hexpansion (card at `/sdcard`) and any SD hexpansion whose
   app keeps a `machine.SDCard` (`/sdcard_1`, ...).
-- Speed is USB full speed handled in Python: roughly a few hundred KB/s.
+- Speed: the card is read and written 32 KB at a time (SD cards are much
+  faster in big pieces); USB moves 4 KB per transfer.
 - Only the SD card: the badge's own flash is LittleFS, which computers can't
   read. (CircuitPython can show its flash because it formats it as FAT.)
 - Needs firmware with `machine.USBDevice` (MicroPython 1.23 or later).

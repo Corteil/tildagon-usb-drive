@@ -11,7 +11,8 @@ except ImportError:
 from .usbcore import Interface
 
 BLOCK = 512
-CHUNK = 8                        # blocks per USB transfer: 4 KB works, 8 KB stalls the badge
+CHUNK = 64                       # blocks per SD card read/write: 32 KB (bigger is faster)
+XFER = 4096                      # bytes per USB transfer: 4 KB works, 8 KB stalls the badge
 _PACKET = const(64)              # full-speed bulk packet
 
 _CBW_SIG = const(0x43425355)
@@ -54,6 +55,7 @@ class MSC(Interface):
         self._tag = 0
         self._left = 0             # bytes of the data stage not moved yet
         self._lba = self._count = 0
+        self._off = self._end = 0   # the part of _buf being moved over USB
 
     # ---- descriptors --------------------------------------------------------
 
@@ -171,31 +173,48 @@ class MSC(Interface):
 
     def _read_more(self):
         n = min(self._count, CHUNK)
-        mv = memoryview(self._buf)[:n * BLOCK]
         try:
-            self.bdev.readblocks(self._lba, mv)
+            self.bdev.readblocks(self._lba, memoryview(self._buf)[:n * BLOCK])
         except OSError as e:
             self.error = e
             self._done(READ_ERROR)
             return
         self._lba += n
         self._count -= n
-        self._left -= n * BLOCK
+        self._off, self._end = 0, n * BLOCK
         self.read_bytes += n * BLOCK
-        self._xfer(self.ep_in, mv, self._read_sent)
+        self._send_piece()
 
-    def _read_sent(self, ep, result, n):
-        if self._count:
+    def _send_piece(self):
+        k = min(XFER, self._end - self._off)
+        self._xfer(self.ep_in, memoryview(self._buf)[self._off:self._off + k], self._piece_sent)
+
+    def _piece_sent(self, ep, result, n):
+        self._off += n
+        self._left -= n
+        if n and self._off < self._end:
+            self._send_piece()
+        elif self._count and n:
             self._read_more()
         else:
             self._status(OK)
 
     def _write_more(self):
         n = min(self._count, CHUNK)
-        self._xfer(self.ep_out, memoryview(self._buf)[:n * BLOCK], self._write_got)
+        self._off, self._end = 0, n * BLOCK
+        self._get_piece()
 
-    def _write_got(self, ep, result, got):
-        n = got // BLOCK
+    def _get_piece(self):
+        k = min(XFER, self._end - self._off)
+        self._xfer(self.ep_out, memoryview(self._buf)[self._off:self._off + k], self._piece_got)
+
+    def _piece_got(self, ep, result, got):
+        self._off += got
+        self._left -= got
+        if got and self._off < self._end:
+            self._get_piece()
+            return
+        n = self._off // BLOCK
         if n == 0:
             self._done(WRITE_ERROR)
             return
@@ -207,9 +226,8 @@ class MSC(Interface):
             return
         self._lba += n
         self._count -= n
-        self._left -= n * BLOCK
         self.written_bytes += n * BLOCK
-        if self._count:
+        if self._count and got:
             self._write_more()
         else:
             self._status(OK)

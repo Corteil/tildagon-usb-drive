@@ -113,6 +113,25 @@ def test_write_read_back():
     assert h.m.read_bytes == h.m.written_bytes == 20 * 512
 
 
+def test_big_transfers():
+    """SD card moves 32 KB at a time; USB never more than 4 KB a transfer."""
+    h = Host()
+    sizes = []
+    real = h.m.submit_xfer
+    h.m.submit_xfer = lambda ep, data, cb: (sizes.append(len(data)), real(ep, data, cb))
+    calls = []
+    rb, wb = h.ram.readblocks, h.ram.writeblocks
+    h.ram.readblocks = lambda n, buf: (calls.append(("r", len(buf))), rb(n, buf))
+    h.ram.writeblocks = lambda n, buf: (calls.append(("w", len(buf))), wb(n, buf))
+    payload = bytes(range(256)) * (90 * 2)                        # 90 blocks
+    _, status, residue = h.cmd(rw10(0x2A, 3, 90), 90 * 512, False, payload)
+    assert status == 0 and residue == 0
+    data, status, residue = h.cmd(rw10(0x28, 3, 90), 90 * 512)
+    assert status == 0 and residue == 0 and data == payload
+    assert calls == [("w", 32768), ("w", 13312), ("r", 32768), ("r", 13312)], calls
+    assert max(sizes) == 4096
+
+
 def test_errors():
     h = Host()
     data, status, residue = h.cmd(rw10(0x28, BLOCKS - 1, 2), 1024)   # past the end
