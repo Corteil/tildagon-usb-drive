@@ -161,6 +161,7 @@ class UsbDriveApp(app.App):
         self.bad = False           # the last stop went wrong
         self.writing = False
         self.last_written = 0
+        self.last_read = 0
         self.step = 0              # spinning light position
         self.flash = 0             # port LED on/off phase
         self.active_at = None      # when the computer last sent a command
@@ -170,7 +171,6 @@ class UsbDriveApp(app.App):
         self.port = None
         self.port_c = None         # what the port LED shows now
         self.on_screen = leds_off()  # LEDs turned off: show the ring on screen
-        self.seen = 0
         eventbus.on(ButtonDownEvent, self._down, self)
 
     # ---- sharing ------------------------------------------------------------
@@ -201,6 +201,7 @@ class UsbDriveApp(app.App):
         config = getattr(owner, "config", None)
         self.port = getattr(config, "port", None)       # the SD hexpansion's port, 1-6
         self.msc = MSC(sd, blocks)
+        self.last_read = self.last_written = 0         # the new drive counts from 0
         usbd = machine.USBDevice()
         usbcore.get().init(self.msc, builtin_driver=usbd.BUILTIN_CDC,
                            device_class=0xEF, device_subclass=2, device_protocol=1)
@@ -256,14 +257,14 @@ class UsbDriveApp(app.App):
         # only a turn every few hundred ms, so counting down by delta lost it.
         now = time.ticks_ms()
         m = self.msc
-        if m and m.busy != self.seen:
-            self.seen = m.busy
-            self.active_at = now
-            if m.written_bytes != self.last_written:
-                self.last_written = m.written_bytes
-                self.writing = True
-            elif m.read_bytes:
-                self.writing = False
+        # Only data moving counts: computers also ask "still there?" every
+        # couple of seconds while idle, which must not light anything.
+        if m and m.written_bytes != self.last_written:
+            self.last_written = m.written_bytes
+            self.active_at, self.writing = now, True
+        elif m and m.read_bytes != self.last_read:
+            self.last_read = m.read_bytes
+            self.active_at, self.writing = now, False
         busy = self.active_at is not None and time.ticks_diff(now, self.active_at) < ACTIVE_MS
         self.blink = 1 if busy else 0
         self.step = (now // 70) % 12
