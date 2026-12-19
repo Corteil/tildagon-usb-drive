@@ -1,1 +1,3 @@
-from .app import UsbDriveApp  # noqa: F401
+from .app import UsbDriveApp
+
+__app_export__ = UsbDriveApp
