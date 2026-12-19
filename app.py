@@ -1,6 +1,7 @@
 """USB Drive: share the badge's SD card with a computer over the REPL USB port,
 as a USB drive it can read and write. The badge lets go of the card meanwhile."""
 import machine
+import math
 import vfs
 
 import app
@@ -97,6 +98,33 @@ def ring(state, confirm=False, bad=False, activity=0, writing=False, step=0, don
     return leds
 
 
+def leds_off():
+    """Has the owner turned the LEDs off (Settings > Pattern: off)?"""
+    try:
+        import settings
+        pattern = settings.get("pattern", ("rainbow", None))
+        name = pattern[0] if isinstance(pattern, (list, tuple)) else pattern
+        return name == "off" or settings.get("pattern_generator_enabled", True) is False
+    except Exception:
+        return False
+
+
+def draw_ring(ctx, leds):
+    """The ring colours as 12 arcs round the screen edge, where the LEDs are."""
+    ctx.line_width = 8
+    step = math.pi / 6
+    for i, c in enumerate(leds):
+        if c == (0, 0, 0):
+            continue
+        a = -math.pi / 2 + i * step + step / 2      # LED 1 just right of the top
+        rgb = [v / 255 for v in c]
+        top = max(rgb)
+        if top < 0.3:                               # dim green: still visible
+            rgb = [v * 0.3 / top for v in rgb]
+        ctx.rgb(*rgb).begin_path()
+        ctx.arc(0, 0, 114, a - step / 2 + 0.04, a + step / 2 - 0.04, False).stroke()
+
+
 def size_text(n):
     for unit in ("B", "KB", "MB", "GB"):
         if n < 1024 or unit == "GB":
@@ -126,12 +154,14 @@ class UsbDriveApp(app.App):
         self.done_ms = 0
         self.leds = None           # what the ring shows now
         self.ring_held = False     # have we paused the badge's LED pattern?
+        self.on_screen = leds_off()  # LEDs turned off: show the ring on screen
         self.seen = 0
         eventbus.on(ButtonDownEvent, self._down, self)
 
     # ---- sharing ------------------------------------------------------------
 
     def _start(self):
+        self.on_screen = leds_off()
         self.confirm = False
         self.bad = False
         card = find_card()
@@ -226,9 +256,11 @@ class UsbDriveApp(app.App):
     def _show_ring(self):
         bad = self.bad or (self.state == "sharing" and m_err(self.msc) is not None)
         leds = ring(self.state, self.confirm, bad, self.blink, self.writing, self.step, self.done_ms)
-        if leds == self.leds or tildagonos is None:
+        if leds == self.leds:
             return
         self.leds = leds
+        if self.on_screen or tildagonos is None:
+            return                 # drawn on the screen instead
         if leds is None:
             self._release_ring()
             return
@@ -282,6 +314,8 @@ class UsbDriveApp(app.App):
                 line(row, y + i * 22, BAD if self.state == "nocard" else OK, 18)
             line("C: share the card", 30, MUTED, 15)
             line("F: leave", 52, MUTED, 15)
+        if self.on_screen and self.leds:
+            draw_ring(ctx, self.leds)
         ctx.restore()
 
     def minimise(self):

@@ -23,4 +23,19 @@ assert ring("done", done_ms=500) == [ns["GREEN"]] * 12
 assert ring("done", done_ms=ns["DONE_MS"]) is None                    # pattern back
 assert ring("done", bad=True, done_ms=9999) == [ns["RED"]] * 12
 assert ring("start") is None
+
+# LEDs off (Settings > Pattern: off) means the ring goes on the screen
+import sys
+import types
+fn = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "leds_off"][0]
+exec(compile(ast.Module([fn], []), "app.py", "exec"), ns)
+store = {}
+sys.modules["settings"] = types.SimpleNamespace(get=lambda k, d=None: store.get(k, d))
+assert ns["leds_off"]() is False                                      # default rainbow
+store["pattern"] = ["off", None]
+assert ns["leds_off"]() is True
+store["pattern"] = ("cylon", None)
+assert ns["leds_off"]() is False
+store["pattern_generator_enabled"] = False
+assert ns["leds_off"]() is True
 print("ok ring")
