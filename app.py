@@ -39,6 +39,17 @@ def find_card():
     return None
 
 
+def usb_normal():
+    """Back to the badge's usual USB: only the REPL serial port."""
+    usbd = machine.USBDevice()
+    usbd.active(False)
+    try:
+        usbd.builtin_driver = usbd.BUILTIN_DEFAULT
+        usbd.config(usbd.BUILTIN_DEFAULT.desc_dev, usbd.BUILTIN_DEFAULT.desc_cfg, None)
+    finally:
+        usbd.active(True)          # whatever happened, never leave USB off
+
+
 def size_text(n):
     for unit in ("B", "KB", "MB", "GB"):
         if n < 1024 or unit == "GB":
@@ -89,11 +100,10 @@ class UsbDriveApp(app.App):
         self.state = "sharing"
 
     def _stop(self, why):
-        usbd = machine.USBDevice()
-        usbd.active(False)
-        usbd.builtin_driver = usbd.BUILTIN_DEFAULT
-        usbd.config(usbd.BUILTIN_DEFAULT.desc_dev, usbd.BUILTIN_DEFAULT.desc_cfg)
-        usbd.active(True)
+        try:
+            usb_normal()
+        except Exception as e:
+            why = "USB: %s" % e
         sd, point, owner = self.card
         try:
             vfs.mount(sd, point)
