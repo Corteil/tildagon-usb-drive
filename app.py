@@ -175,10 +175,11 @@ class UsbDriveApp(app.App):
         line("USB Drive", -80, MUTED, 20)
         if self.state == "sharing":
             m = self.msc
-            line("SD card on USB", -45, OK if self.blink else TEXT, 24)
-            line(size_text(m.blocks * 512), -18, MUTED)
-            line("Read " + size_text(m.read_bytes), 10)
-            line("Written " + size_text(m.written_bytes), 32)
+            line("Connected to", -56, OK if self.blink else TEXT, 22)
+            line("computer", -34, OK if self.blink else TEXT, 22)
+            line(size_text(m.blocks * 512), -10, MUTED)
+            line("Read " + size_text(m.read_bytes), 13)
+            line("Written " + size_text(m.written_bytes), 35)
             if m.error:
                 line("Error: %s" % m.error, 54, BAD, 14)
             if self.confirm:

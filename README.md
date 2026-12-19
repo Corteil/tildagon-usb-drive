@@ -7,7 +7,7 @@ the card like any USB stick.
 ## Use
 
 1. Plug the badge into the computer (the REPL port) with an SD card in.
-2. Open **USB Drive**. It shows **SD card on USB** and the card appears on the
+2. Open **USB Drive**. It shows **Connected to computer** and the card appears on the
    computer.
 3. When you're done, **eject the drive on the computer**. The app puts the card
    back on the badge by itself.
