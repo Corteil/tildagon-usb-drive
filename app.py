@@ -1,9 +1,8 @@
-"""USB Drive: share the badge's SD card with a computer over the REPL USB port,
-as a USB drive it can read and write. The badge lets go of the card meanwhile."""
+"""USB Drive: share the badge's SD cards with a computer over the REPL USB port,
+as USB drives it can read and write. The badge lets go of the cards meanwhile."""
 import machine
 import math
 import time
-import vfs
 
 import app
 from events.input import BUTTON_TYPES, ButtonDownEvent
@@ -15,10 +14,8 @@ try:
 except ImportError:            # off the badge
     tildagonos = None
 
-from . import usbcore
-from .msc import MSC
-
-SD_PREFIX = "/sdcard"
+from . import cards, usbcore
+from .msc import MSC, Unit
 
 TEXT = (1, 1, 1)
 MUTED = (0.62, 0.62, 0.68)
@@ -27,24 +24,14 @@ WARN = (1.0, 0.7, 0.1)
 BAD = (1.0, 0.35, 0.35)
 
 
-def find_card():
-    """(SDCard, mount point, owner app) for a mounted SD card, or None.
-    The SD hexpansion's app keeps its card in `.sd`; any app holding an SDCard
-    is looked at, so other SD hexpansions work too."""
-    points = sorted(p for _fs, p in vfs.mount()
-                    if p == SD_PREFIX or p.startswith(SD_PREFIX + "_"))
-    if not points:
-        return None
+def find_drivers():
+    """What holds the mounted SD cards, see cards.py."""
     try:
         from system.scheduler import scheduler
-        apps = scheduler.apps
+        apps = list(scheduler.apps)
     except Exception:
         apps = []
-    for a in apps:
-        for v in getattr(a, "__dict__", {}).values():
-            if isinstance(v, machine.SDCard):
-                return v, points[0], a
-    return None
+    return cards.find(apps)
 
 
 def usb_normal():
@@ -144,6 +131,17 @@ def size_text(n):
         n /= 1024
 
 
+def eject_text(cards, units):
+    """What is left to do on the computer."""
+    if len(units) == 1:
+        return "Eject on the computer"
+    done = [c.name for c, u in zip(cards, units) if u.ejected or u.gone]
+    left = [c.name for c, u in zip(cards, units) if not (u.ejected or u.gone)]
+    if not done:
+        return "Eject both on the computer" if len(units) == 2 else "Eject all on the computer"
+    return "Now eject card " + " and ".join(left)
+
+
 def m_err(m):
     return m.error if m else None
 
@@ -151,11 +149,13 @@ def m_err(m):
 class UsbDriveApp(app.App):
     def __init__(self):
         super().__init__()
-        self.state = "start"       # start, nocard, sharing, done
+        self.state = "start"       # start, nocard, sharing, returning, done
         self.msg = ""
         self.msc = None
-        self.card = None           # (sd, mount point, owner app)
-        self.owner_flags = None
+        self.drivers = []          # whose cards are shared
+        self.cards = []            # those cards, in the order of msc.units
+        self.why = ""              # what to say once the cards are back
+        self.seen = False          # "Restarting" has been on the screen
         self.confirm = False       # F pressed once without an eject
         self.blink = 0
         self.bad = False           # the last stop went wrong
@@ -168,7 +168,7 @@ class UsbDriveApp(app.App):
         self.done_ms = 0
         self.leds = None           # what the ring shows now
         self.ring_held = False     # have we paused the badge's LED pattern?
-        self.port = None
+        self.ports = ()            # the SD hexpansions' ports, 1-6
         self.port_c = None         # what the port LED shows now
         self.on_screen = leds_off()  # LEDs turned off: show the ring on screen
         eventbus.on(ButtonDownEvent, self._down, self)
@@ -179,53 +179,84 @@ class UsbDriveApp(app.App):
         self.on_screen = leds_off()
         self.confirm = False
         self.bad = False
-        card = find_card()
-        if card is None:
+        self.port_c = None
+        try:
+            found = find_drivers()
+        except Exception as e:
+            self.state, self.msg = "nocard", "Card error (%s)" % e
+            return
+        if not found:
             self.state, self.msg = "nocard", "No SD card found"
             return
-        sd, point, owner = card
-        try:
-            blocks = sd.ioctl(4, 0)
-        except Exception:
-            blocks = sd.info()[0] // 512
-        try:
-            vfs.umount(point)      # the badge lets go: never both at once
-        except OSError as e:
-            self.state, self.msg = "nocard", "Card busy (%s)" % e
-            return
-        self.owner_flags = {k: getattr(owner, k) for k in ("mounted", "automount")
-                            if hasattr(owner, k)}
-        for k in self.owner_flags:
-            setattr(owner, k, False)          # so it does not remount the card
-        self.card = card
-        config = getattr(owner, "config", None)
-        self.port = getattr(config, "port", None)       # the SD hexpansion's port, 1-6
-        self.msc = MSC(sd, blocks)
-        self.last_read = self.last_written = 0         # the new drive counts from 0
+        self.drivers = []
+        for d in found:                # the badge lets go: never both at once
+            self.drivers.append(d)
+            try:
+                d.take()
+            except OSError as e:
+                self._give_back()
+                self.state, self.msg = "nocard", "Card busy (%s)" % e
+                return
+        self.cards = [c for d in self.drivers for c in d.cards]
+        self.ports = {c.port for c in self.cards if c.port and 1 <= c.port <= 6}
+        names = [c.name for c in self.cards]
+        if len(set(names)) < len(names) or (len(names) > 1 and "" in names):
+            names = [str(i + 1) for i in range(len(names))]      # two hexpansions
+        for c, name in zip(self.cards, names):
+            c.name = name
+        self.msc = MSC([Unit(c.dev, c.blocks, ("SD card " + c.name).strip()) for c in self.cards])
+        self.last_read = self.last_written = 0         # the new drives count from 0
+        self.active_at = None
         usbd = machine.USBDevice()
-        usbcore.get().init(self.msc, builtin_driver=usbd.BUILTIN_CDC,
-                           device_class=0xEF, device_subclass=2, device_protocol=1)
+        try:
+            usbcore.get().init(self.msc, builtin_driver=usbd.BUILTIN_CDC,
+                               device_class=0xEF, device_subclass=2, device_protocol=1)
+        except Exception as e:
+            self._stop("")
+            self._finish()
+            self.msg, self.bad = "USB: %s" % e, True
+            return
         self.state = "sharing"
 
     def _stop(self, why):
+        """Take the drives from the computer. _finish() then gives the badge its cards, once
+        the screen says so, as that takes a moment."""
         self.bad = False
+        self.confirm = False
+        t = time.ticks_ms()
         try:
             usb_normal()
         except Exception as e:
             why, self.bad = "USB: %s" % e, True
-        sd, point, owner = self.card
-        try:
-            vfs.mount(sd, point)
-            self.msg = why
-        except OSError as e:
-            self.msg, self.bad = "Remount failed (%s)" % e, True
-        for k, v in (self.owner_flags or {}).items():
-            setattr(owner, k, v)
-        if hasattr(owner, "mounted"):
-            owner.mounted = point in [p for _fs, p in vfs.mount()]
-        self.card = None
+        self.usb_ms = time.ticks_diff(time.ticks_ms(), t)
+        self.why = why
+        self.seen = False
+        self.state = "returning"
+
+    def _finish(self):
+        t = time.ticks_ms()
+        wrong = self._give_back()
+        self.msg = self.why
+        if wrong:
+            self.msg, self.bad = "Remount failed (%s)" % wrong, True
+        self.msc = None                # its buffer is 32 KB
+        self.cards = []
+        self.ports = ()
         self.state = "done"
         self.done_ms = 0
+        print("USB Drive: USB back in %d ms, cards in %d ms" % (
+            self.usb_ms, time.ticks_diff(time.ticks_ms(), t)))
+
+    def _give_back(self):
+        """Restart the SD hexpansions and mount the cards. Returns what went wrong, or None."""
+        wrong = None
+        for d in self.drivers:
+            try:
+                d.give_back()
+            except Exception as e:
+                wrong = e
+        self.drivers = []
+        return wrong
 
     # ---- input --------------------------------------------------------------
 
@@ -237,13 +268,13 @@ class UsbDriveApp(app.App):
                     self._stop("Returned to\nbadge control")
                 else:
                     self.confirm = True
-            else:
+            elif self.state != "returning":
                 self.state = "start"
                 self.minimise()
         elif BUTTON_TYPES["CONFIRM"] in button:
             if self.state == "sharing":
                 self.confirm = False
-            else:
+            elif self.state != "returning":
                 self._start()
 
     # ---- running ------------------------------------------------------------
@@ -251,8 +282,14 @@ class UsbDriveApp(app.App):
     def update(self, delta):
         if self.state == "start":
             self._start()
-        elif self.state == "sharing" and self.msc.ejected:
-            self._stop("Ejected:\nreturned to\nbadge control")
+        elif self.state == "returning":
+            if self.seen:
+                self._finish()
+        elif self.state == "sharing":
+            self._look_for_cards()
+            if self.msc.ejected:
+                out = all(u.gone for u in self.msc.units)
+                self._stop("Card taken out" if out else "Ejected:\nreturned to\nbadge control")
         # Timed by the clock: during a copy the card and USB work leave this
         # only a turn every few hundred ms, so counting down by delta lost it.
         now = time.ticks_ms()
@@ -273,10 +310,19 @@ class UsbDriveApp(app.App):
         self._show_ring()
         return True
 
+    def _look_for_cards(self):
+        """A card that was pulled out is no longer there for the computer either."""
+        i = 0
+        for d in self.drivers:
+            for c in d.cards:
+                if not d.here(c):
+                    self.msc.units[i].gone = True
+                i += 1
+
     def _show_ring(self):
         bad = self.bad or (self.state == "sharing" and m_err(self.msc) is not None)
         leds = ring(self.state, self.confirm, bad, self.blink, self.writing, self.step, self.done_ms)
-        port_c = port_led(self.state, self.blink, self.writing, self.flash) if self.port else None
+        port_c = port_led(self.state, self.blink, self.writing, self.flash) if self.ports else None
         if leds == self.leds and port_c == self.port_c:
             return
         self.leds, self.port_c = leds, port_c
@@ -291,8 +337,9 @@ class UsbDriveApp(app.App):
             self.ring_held = True
         for i in range(12):
             tildagonos.leds[i + 1] = hw_ring[i] if hw_ring else (0, 0, 0)
-        if self.port and 1 <= self.port <= 6:
-            tildagonos.leds[12 + self.port] = port_c or (0, 0, 0)
+        busy = self.cards[self.msc.units.index(self.msc.unit)].port if self.cards and self.msc else None
+        for p in self.ports:
+            tildagonos.leds[12 + p] = port_c if port_c and p == busy else (0, 0, 0)
         tildagonos.leds.write()
 
     def _release_ring(self):
@@ -319,7 +366,7 @@ class UsbDriveApp(app.App):
             m = self.msc
             line("Connected to", -56, OK if self.blink else TEXT, 22)
             line("computer", -34, OK if self.blink else TEXT, 22)
-            line(size_text(m.blocks * 512), -10, MUTED)
+            line(" + ".join(size_text(u.blocks * 512) for u in m.units), -10, MUTED)
             line("Read " + size_text(m.read_bytes), 13)
             line("Written " + size_text(m.written_bytes), 35)
             if m.error:
@@ -327,16 +374,20 @@ class UsbDriveApp(app.App):
             if self.confirm:
                 line("Not ejected!", 62, WARN)
                 line("F again: stop anyway", 84, WARN, 14)
-            else:
-                line("Eject on the computer", 66, MUTED, 14)
+            elif not m.error:
+                line(eject_text(self.cards, m.units), 66, MUTED, 14)
                 line("or F to stop", 84, MUTED, 14)
+        elif self.state == "returning":
+            line("Restarting the", -20, WARN)
+            line("SD hexpansion...", 2, WARN)
+            self.seen = True
         else:
             ctx.font_size = 18
             rows = wrap(self.msg, lambda t: ctx.text_width(t), 170)
             y = -20 - (len(rows) - 1) * 11
             for i, row in enumerate(rows):
                 line(row, y + i * 22, BAD if self.state == "nocard" else OK, 18)
-            line("C: share the card", 30, MUTED, 15)
+            line("C: share again" if self.state == "done" else "C: try again", 30, MUTED, 15)
             line("F: leave", 52, MUTED, 15)
         if self.on_screen and self.leds:
             draw_ring(ctx, self.leds)
@@ -345,6 +396,8 @@ class UsbDriveApp(app.App):
     def minimise(self):
         if self.state == "sharing":
             self._stop("Returned to\nbadge control")
+        if self.state == "returning":      # not in front any more: update() won't be called
+            self._finish()
         self._release_ring()
         super().minimise()
 

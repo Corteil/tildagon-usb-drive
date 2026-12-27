@@ -2,15 +2,17 @@
 
 A Tildagon badge app that shares the badge's SD card with a computer as a USB
 drive, over the same USB-C port as the REPL. The computer can read and write
-the card like any USB stick.
+the card like any USB stick. With two cards in, it gets two drives.
+
+Install it from the badge's app store, under Apps.
 
 ## Use
 
 1. Plug the badge into the computer (the REPL port) with an SD card in.
 2. Open **USB Drive**. It shows **Connected to computer** and the card appears on the
    computer.
-3. When you're done, **eject the drive on the computer**. The app puts the card
-   back on the badge by itself.
+3. When you're done, **eject the drive on the computer**, both of them if there are two. The app
+   then restarts the SD hexpansion and gives the badge its cards back.
 
 | Button | Does |
 |---|---|
@@ -38,13 +40,17 @@ The badge lets go of the card while it is shared (it is unmounted at
 `/sdcard`), because two computers writing one FAT card at once corrupts it.
 Close any app that is using the card (an MP3 playing from it, say) first.
 
+With two cards in the [Dual SD Hexpansion](https://github.com/DanNixon/microsd-hexpansion), the
+computer sees "SD card 1" and "SD card 2". Leave the cards in while they are shared.
+
 The REPL keeps working while the card is shared: the badge shows up as a
 serial port and a drive together.
 
 ## Notes
 
 - Works with the SD hexpansion (card at `/sdcard`) and any SD hexpansion whose
-  app keeps a `machine.SDCard` (`/sdcard_1`, ...).
+  app keeps a `machine.SDCard` (`/sdcard_1`, ...). Two cards at once, and the restart
+  afterwards, need [this driver](https://github.com/Corteil/tildagon-sd-driver).
 - Speed: the card is read and written 32 KB at a time (SD cards are much
   faster in big pieces); USB moves 4 KB per transfer.
 - Only the SD card: the badge's own flash is LittleFS, which computers can't
@@ -59,8 +65,13 @@ SENSE, REQUEST SENSE, START STOP UNIT for eject, ...) on top of MicroPython's
 runtime USB device. `usbcore.py` is micropython-lib's `usb.device.core`
 (MIT, Angus Gratton), bundled because the firmware doesn't include it.
 
-`tests/test_msc.py` plays the computer's side against a RAM disk:
-`python3 tests/test_msc.py`.
+`cards.py` takes the cards from the SD hexpansion's app and gives them back.
+
+## Tests
+
+`python3 tests/test_msc.py` plays the computer's side against a RAM disk, and `tests/test_app.py` runs the app with
+the real SD drivers on a fake hexpansion (it needs tildagon-sd-driver beside this repository). Also
+`tests/test_ring.py` and `tests/test_wrap.py`.
 
 ## Licence
 

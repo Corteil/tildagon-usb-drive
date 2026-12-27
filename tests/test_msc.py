@@ -35,9 +35,11 @@ class Ram:
 class Host:
     """The computer: sends commands (CBWs), moves data, reads the status (CSW)."""
 
-    def __init__(self, read_only=False):
-        self.ram = Ram()
-        self.m = msc.MSC(self.ram, BLOCKS, read_only)
+    def __init__(self, read_only=False, units=1):
+        self.rams = [Ram() for _ in range(units)]
+        self.ram = self.rams[0]
+        self.lun = 0
+        self.m = msc.MSC([msc.Unit(r, BLOCKS + i, "SD card %d" % (i + 1)) for i, r in enumerate(self.rams)], read_only)
         self.m.desc_cfg(types.SimpleNamespace(interface=lambda *a: None,
                                               endpoint=lambda *a: None), 0, 3, [])
         self.pending = {}
@@ -60,7 +62,7 @@ class Host:
 
     def cmd(self, cb, dlen=0, din=True, data=b""):
         self.tag += 1
-        cbw = struct.pack("<IIIBBB", 0x43425355, self.tag, dlen, 0x80 if din else 0, 0, len(cb))
+        cbw = struct.pack("<IIIBBB", 0x43425355, self.tag, dlen, 0x80 if din else 0, self.lun, len(cb))
         cbw += bytes(cb) + bytes(16 - len(cb))
         assert len(cbw) == 31
         self.out(cbw)
@@ -163,6 +165,43 @@ def test_eject():
     assert h.m.ejected
     assert h.cmd([0x00] * 6)[1] == 1 and h.sense() == (0x02, 0x3A)  # no medium now
     assert h.cmd([0x12, 0, 0, 0, 36, 0], 36)[1] == 0                 # INQUIRY still works
+
+
+def test_two_cards():
+    h = Host(units=2)
+    assert h.m.on_interface_control_xfer(1, bytes((0xA1, 0xFE, 0, 0, 0, 0, 1, 0))) == b"\x01"
+    one, two = b"1" * 1024, b"2" * 1024
+    for h.lun, data in ((0, one), (1, two)):
+        assert h.cmd(rw10(0x2A, 7, 2), 1024, False, data)[1] == 0
+    assert h.rams[0].data[7 * 512:9 * 512] == one and h.rams[1].data[7 * 512:9 * 512] == two
+    for h.lun, data in ((0, one), (1, two)):
+        assert h.cmd(rw10(0x28, 7, 2), 1024)[0] == data
+        assert struct.unpack(">II", h.cmd([0x25] + [0] * 9, 8)[0])[0] == BLOCKS + h.lun - 1
+        assert h.cmd([0x12, 0, 0, 0, 36, 0], 36)[0][16:25] == b"SD card %d" % (h.lun + 1)
+    h.lun = 0
+    assert h.cmd([0x1B, 0, 0, 0, 0x02, 0])[1] == 0                   # eject one: the other stays
+    assert not h.m.ejected
+    assert h.cmd([0x00] * 6)[1] == 1
+    h.lun = 1
+    assert h.cmd([0x00] * 6)[1] == 0 and h.sense() == (0, 0)         # each has its own error
+    assert h.cmd(rw10(0x28, 7, 2), 1024)[0] == two
+    h.lun = 0
+    assert h.sense() == (0x02, 0x3A)
+    h.lun = 1
+    h.rams[1].readblocks = None                                      # pulled out: not an OSError
+    assert h.cmd(rw10(0x28, 0, 1), 512)[1] == 1 and h.m.error
+    h.m.units[1].gone = True
+    assert h.m.ejected and not h.m.error
+
+
+def test_no_such_drive():
+    h = Host(units=2)
+    h.lun = 2
+    data, status, _ = h.cmd([0x12, 0, 0, 0, 36, 0], 36)
+    assert status == 0 and data[0] == 0x7F and len(data) == 36
+    assert h.cmd([0x00] * 6)[1] == 1 and h.sense() == (0x05, 0x25)
+    assert h.cmd(rw10(0x2A, 0, 1), 512, False, b"x" * 512)[1] == 1
+    assert not any(any(r.data) for r in h.rams)
 
 
 if __name__ == "__main__":

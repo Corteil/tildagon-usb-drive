@@ -1,0 +1,16 @@
+{
+    "name": "USB Drive",
+    "folder": "tildagon_usb_drive",
+    "compile": [
+        "app.py",
+        "cards.py",
+        "msc.py",
+        "usbcore.py"
+    ],
+    "copy": [
+        "__init__.py",
+        "metadata.json",
+        "tildagon.toml",
+        "LICENSE"
+    ]
+}
