@@ -15,7 +15,7 @@ except ImportError:            # off the badge
     tildagonos = None
 
 from . import cards, usbcore
-from .msc import MSC, Unit
+from .msc import MAX_UNITS, MSC, Unit
 
 TEXT = (1, 1, 1)
 MUTED = (0.62, 0.62, 0.68)
@@ -135,11 +135,18 @@ def eject_text(cards, units):
     """What is left to do on the computer."""
     if len(units) == 1:
         return "Eject on the computer"
-    done = [c.name for c, u in zip(cards, units) if u.ejected or u.gone]
     left = [c.name for c, u in zip(cards, units) if not (u.ejected or u.gone)]
-    if not done:
-        return "Eject both on the computer" if len(units) == 2 else "Eject all on the computer"
-    return "Now eject card " + " and ".join(left)
+    if len(left) == len(units):
+        return "Eject both on the computer" if len(units) == 2 else "Eject all %d on the computer" % len(units)
+    if len(left) > 1:
+        return "%d of %d left to eject" % (len(left), len(units))
+    return "Now eject " + ("card " + left[0] if left and left[0] else "the SD card")
+
+
+def sizes_text(units):
+    if len(units) < 3:
+        return " + ".join(size_text(u.blocks * 512) for u in units)
+    return "%d cards, %s" % (len(units), size_text(sum(u.blocks for u in units) * 512))
 
 
 def m_err(m):
@@ -199,11 +206,8 @@ class UsbDriveApp(app.App):
                 return
         self.cards = [c for d in self.drivers for c in d.cards]
         self.ports = {c.port for c in self.cards if c.port and 1 <= c.port <= 6}
-        names = [c.name for c in self.cards]
-        if len(set(names)) < len(names) or (len(names) > 1 and "" in names):
-            names = [str(i + 1) for i in range(len(names))]      # two hexpansions
-        for c, name in zip(self.cards, names):
-            c.name = name
+        self.cards.sort(key=lambda c: c.name)
+        del self.cards[MAX_UNITS:]     # more than a badge can hold
         self.msc = MSC([Unit(c.dev, c.blocks, ("SD card " + c.name).strip()) for c in self.cards])
         self.last_read = self.last_written = 0         # the new drives count from 0
         self.active_at = None
@@ -312,12 +316,10 @@ class UsbDriveApp(app.App):
 
     def _look_for_cards(self):
         """A card that was pulled out is no longer there for the computer either."""
-        i = 0
         for d in self.drivers:
             for c in d.cards:
-                if not d.here(c):
-                    self.msc.units[i].gone = True
-                i += 1
+                if not d.here(c) and c in self.cards:
+                    self.msc.units[self.cards.index(c)].gone = True
 
     def _show_ring(self):
         bad = self.bad or (self.state == "sharing" and m_err(self.msc) is not None)
@@ -366,7 +368,7 @@ class UsbDriveApp(app.App):
             m = self.msc
             line("Connected to", -56, OK if self.blink else TEXT, 22)
             line("computer", -34, OK if self.blink else TEXT, 22)
-            line(" + ".join(size_text(u.blocks * 512) for u in m.units), -10, MUTED)
+            line(sizes_text(m.units), -10, MUTED)
             line("Read " + size_text(m.read_bytes), 13)
             line("Written " + size_text(m.written_bytes), 35)
             if m.error:

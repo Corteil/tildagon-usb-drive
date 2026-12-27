@@ -66,8 +66,11 @@ def restart_port(config):
 
 
 class Card:
-    def __init__(self, dev, port, name=""):
-        self.dev, self.port, self.name = dev, port, name
+    def __init__(self, dev, port, path):
+        self.dev, self.port = dev, port
+        # "/sdcard_3_1" is card 3_1, so that it has one name here, in File Explorer and on
+        # the computer. "/sdcard" has no number.
+        self.name = path[len(SD_PREFIX):].strip("_")
         self.blocks = count(dev)
 
 
@@ -79,8 +82,7 @@ class Driver:
         self.slots = sorted(n for n in app.mounts if n in app.cards)
         port = getattr(getattr(app, "config", None), "port", None)
         self.dual = len(getattr(app, "CARDS", (1, 2))) > 1
-        self.cards = [Card(app.cards[n], port, str(n) if self.dual else "")
-                      for n in self.slots]
+        self.cards = [Card(app.cards[n], port, app.mounts[n]) for n in self.slots]
         self.paths = [app.mounts[n] for n in self.slots]
         self.auto = self.seen = None
 
@@ -138,7 +140,7 @@ class Plain:
 
     def __init__(self, app, dev, path):
         self.app, self.path = app, path
-        self.cards = [Card(dev, getattr(getattr(app, "config", None), "port", None))]
+        self.cards = [Card(dev, getattr(getattr(app, "config", None), "port", None), path)]
         self.flags = {}
 
     def take(self):

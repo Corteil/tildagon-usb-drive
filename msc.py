@@ -15,6 +15,8 @@ CHUNK = 64                       # blocks per SD card read/write: 32 KB (bigger 
 XFER = 4096                      # bytes per USB transfer: 4 KB works, 8 KB stalls the badge
 _PACKET = const(64)              # full-speed bulk packet
 
+MAX_UNITS = 16                   # as many drives as the USB standard has room for
+
 _CBW_SIG = const(0x43425355)
 _CSW_SIG = const(0x53425355)
 _GOOD, _FAILED = 0, 1

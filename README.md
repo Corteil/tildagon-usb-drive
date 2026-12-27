@@ -37,19 +37,21 @@ If the LEDs are turned off (Settings > Pattern: off), the app leaves them off
 and draws the same colours as a ring round the edge of the screen.
 
 The badge lets go of the card while it is shared (it is unmounted at
-`/sdcard`), because two computers writing one FAT card at once corrupts it.
+`/sdcard_...`), because two computers writing one FAT card at once corrupts it.
 Close any app that is using the card (an MP3 playing from it, say) first.
 
 With two cards in the [Dual SD Hexpansion](https://github.com/DanNixon/microsd-hexpansion), the
-computer sees "SD card 1" and "SD card 2". Leave the cards in while they are shared.
+computer sees a drive for each, such as "SD card 6_1" and "SD card 6_2": port 6, cards 1 and 2. Any more cards are
+drives too, up to 16, as long as the badge has them mounted: how many it can run at once is up to the SD
+hexpansions' driver. Leave the cards in while they are shared.
 
 The REPL keeps working while the card is shared: the badge shows up as a
 serial port and a drive together.
 
 ## Notes
 
-- Works with the SD hexpansion (card at `/sdcard`) and any SD hexpansion whose
-  app keeps a `machine.SDCard` (`/sdcard_1`, ...). Two cards at once, and the restart
+- Works with the SD hexpansion (card at `/sdcard_5` in port 5) and any SD hexpansion whose
+  app keeps a `machine.SDCard` (any name that starts with `/sdcard`). Two cards at once, and the restart
   afterwards, need [this driver](https://github.com/Corteil/tildagon-sd-driver).
 - Speed: the card is read and written 32 KB at a time (SD cards are much
   faster in big pieces); USB moves 4 KB per transfer.
