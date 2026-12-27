@@ -4,6 +4,7 @@
     "compile": [
         "app.py",
         "cards.py",
+        "label.py",
         "msc.py",
         "usbcore.py"
     ],

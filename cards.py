@@ -11,6 +11,8 @@ import vfs
 
 import machine
 
+from . import label
+
 SD_PREFIX = "/sdcard"
 
 
@@ -72,6 +74,7 @@ class Card:
         # the computer. "/sdcard" has no number.
         self.name = path[len(SD_PREFIX):].strip("_")
         self.blocks = count(dev)
+        self.label = label.read(dev)     # what somebody named it, or ""
 
 
 class Driver:

@@ -41,7 +41,7 @@ The badge lets go of the card while it is shared (it is unmounted at
 Close any app that is using the card (an MP3 playing from it, say) first.
 
 With two cards in the [Dual SD Hexpansion](https://github.com/DanNixon/microsd-hexpansion), the
-computer sees a drive for each, such as "SD card 6_1" and "SD card 6_2": port 6, cards 1 and 2. Any more cards are
+computer sees a drive for each, such as "SD card 6_1" and "SD card 6_2": port 6, cards 1 and 2. A card with a name (its volume label) is also asked for by that name. Any more cards are
 drives too, up to 16, as long as the badge has them mounted: how many it can run at once is up to the SD
 hexpansions' driver. Leave the cards in while they are shared.
 

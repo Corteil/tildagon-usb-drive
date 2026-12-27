@@ -4,7 +4,10 @@ SD_DRIVER. The drivers are tried as they are written and as they are shortened f
 hexpansion's chip. Run: python3 tests/test_app.py"""
 import asyncio
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import time
 import types
 
@@ -56,7 +59,7 @@ sys.modules["system.eventbus"].eventbus = types.SimpleNamespace(on=lambda *a: No
 pkg = types.ModuleType("ud")
 pkg.__path__ = [ROOT]
 sys.modules["ud"] = pkg
-from ud import app, usbcore  # noqa: E402
+from ud import app, label, usbcore  # noqa: E402
 
 usbcore.get = lambda: types.SimpleNamespace(init=lambda *a, **k: USB.append("drive"))
 
@@ -165,9 +168,80 @@ def two_cards(short):
     cuts = BUS.cuts
     look(d)
     assert BUS.cuts == cuts and len(VFS.mounts) == 2             # and the driver leaves it at that
+    press(a, "CONFIRM")                                          # pressed while the badge was busy
+    assert a.state == "done"
+    frame(a, 30)
     press(a, "CONFIRM")                                          # share again
     assert a.state == "sharing" and not VFS.mounts
     a.minimise()                                                 # leaving gives them back at once
+    assert a.state == "done" and len(VFS.mounts) == 2
+    clean()
+
+
+def leaving(short):
+    """Leaving must not share again: the badge calls update() a few more times first."""
+    a, d = setup("dual", HWCard(4 * GB), HWCard(16 * GB), short)
+    frame(a, 2)
+    for u in a.msc.units:
+        u.ejected = True
+    frame(a, 2)
+    n = USB.count("drive")
+    press(a, "CANCEL")
+    frame(a, 40)
+    assert a.state == "left" and len(VFS.mounts) == 2 and USB.count("drive") == n
+    a._opened(types.SimpleNamespace(app=d))                      # some other app is opened
+    frame(a, 2)
+    assert a.state == "left"
+    a._opened(types.SimpleNamespace(app=a))                      # this one is
+    frame(a, 2)
+    assert a.state == "sharing" and USB.count("drive") == n + 1
+    a._opened(types.SimpleNamespace(app=a))
+    frame(a, 2)
+    assert a.state == "sharing" and USB.count("drive") == n + 1
+    a.minimise()
+    clean()
+
+
+def names():
+    """A card somebody named is asked for by that name."""
+    card = lambda name, text: types.SimpleNamespace(name=name, label=text)      # noqa: E731
+    unit = lambda gone: types.SimpleNamespace(ejected=gone, gone=False)         # noqa: E731
+    text = lambda *c: app.eject_text(c, [unit(True)] * (len(c) - 1) + [unit(False)])  # noqa: E731
+    assert text(card("1_1", "A"), card("6_1", "PHOTOS")) == "Now eject PHOTOS (6_1)"
+    assert text(card("1_1", "A"), card("6_1", "")) == "Now eject card 6_1"
+    assert text(card("1_1", "A"), card("", "PHOTOS")) == "Now eject PHOTOS"
+    assert text(card("1_1", "A"), card("", "")) == "Now eject the SD card"
+
+
+def named(short):
+    """Cards with names, and naming one, through the driver with both cards on one bus."""
+    if not shutil.which("mkfs.fat", path=os.environ["PATH"] + ":/usr/sbin"):
+        print("skipped named: needs dosfstools")
+        return
+    pair = []
+    for name in ("ONE", "TWO"):
+        with tempfile.NamedTemporaryFile() as f:
+            f.truncate(64 << 20)
+            subprocess.run([shutil.which("mkfs.fat", path=os.environ["PATH"] + ":/usr/sbin"), "-F", "32", "-n", name, f.name],
+                           check=True, capture_output=True)
+            c = HWCard(4 * GB)
+            raw = open(f.name, "rb").read()
+            for i in range(0, len(raw), 512):
+                if any(raw[i:i + 512]):
+                    c.data[i // 512] = raw[i:i + 512]
+            pair.append(c)
+    a, d = setup("dual", pair[0], pair[1], short)
+    was = [dict(c.data) for c in pair]
+    assert label.rename("/sdcard_1_2", "photos", [d]) == "PHOTOS"
+    assert sorted(VFS.mounts) == ["/sdcard_1_1", "/sdcard_1_2"] and VFS.mounts["/sdcard_1_2"] is d.cards[2]
+    assert pair[0].data == was[0]                                # the other card is as it was
+    assert len([k for k in pair[1].data if pair[1].data[k] != was[1].get(k)]) == 1
+    frame(a, 2)
+    assert [c.label for c in a.cards] == ["ONE", "PHOTOS"]
+    a.msc.units[0].ejected = True
+    assert "Now eject PHOTOS (1_2)" in frame(a)
+    a.msc.units[1].ejected = True
+    frame(a, 2)
     assert a.state == "done" and len(VFS.mounts) == 2
     clean()
 
@@ -215,6 +289,7 @@ def pulled_out(short):
     look(d)
     frame(a, 2)
     assert a.state == "done" and a.msg == "Card taken out" and not VFS.mounts and not a.bad, a.msg
+    frame(a, 30)
     press(a, "CONFIRM")
     assert a.state == "nocard"
 
@@ -318,9 +393,11 @@ def twelve():
 
 if __name__ == "__main__":
     for short in (False, True):
-        for t in (two_cards, one_in_dual, put_in_while_sharing, pulled_out, single):
+        for t in (two_cards, leaving, named, one_in_dual, put_in_while_sharing, pulled_out, single):
             t(short)
             print("ok", t.__name__, "(shortened driver)" if short else "")
+    names()
+    print("ok names")
     plain_driver()
     print("ok plain_driver")
     twelve()

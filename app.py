@@ -7,6 +7,7 @@ import time
 import app
 from events.input import BUTTON_TYPES, ButtonDownEvent
 from system.eventbus import eventbus
+from system.scheduler.events import RequestForegroundPushEvent
 
 try:
     from system.patterndisplay.events import PatternDisable, PatternEnable
@@ -22,6 +23,7 @@ MUTED = (0.62, 0.62, 0.68)
 OK = (0.2, 0.9, 0.4)
 WARN = (1.0, 0.7, 0.1)
 BAD = (1.0, 0.35, 0.35)
+LATE_MS = 1000     # a C this soon after the cards are back was pressed while the badge was busy
 
 
 def find_drivers():
@@ -135,12 +137,15 @@ def eject_text(cards, units):
     """What is left to do on the computer."""
     if len(units) == 1:
         return "Eject on the computer"
-    left = [c.name for c, u in zip(cards, units) if not (u.ejected or u.gone)]
+    left = [c for c, u in zip(cards, units) if not (u.ejected or u.gone)]
     if len(left) == len(units):
         return "Eject both on the computer" if len(units) == 2 else "Eject all %d on the computer" % len(units)
     if len(left) > 1:
         return "%d of %d left to eject" % (len(left), len(units))
-    return "Now eject " + ("card " + left[0] if left and left[0] else "the SD card")
+    c = left[0] if left else None
+    if c and c.label:
+        return "Now eject " + c.label + (" (%s)" % c.name if c.name else "")
+    return "Now eject " + ("card " + c.name if c and c.name else "the SD card")
 
 
 def sizes_text(units):
@@ -156,7 +161,8 @@ def m_err(m):
 class UsbDriveApp(app.App):
     def __init__(self):
         super().__init__()
-        self.state = "start"       # start, nocard, sharing, returning, done
+        self.state = "start"       # start, nocard, sharing, returning, done, left
+        self.back_at = None        # when the badge got its cards back
         self.msg = ""
         self.msc = None
         self.drivers = []          # whose cards are shared
@@ -179,6 +185,7 @@ class UsbDriveApp(app.App):
         self.port_c = None         # what the port LED shows now
         self.on_screen = leds_off()  # LEDs turned off: show the ring on screen
         eventbus.on(ButtonDownEvent, self._down, self)
+        eventbus.on(RequestForegroundPushEvent, self._opened, self)
 
     # ---- sharing ------------------------------------------------------------
 
@@ -248,6 +255,7 @@ class UsbDriveApp(app.App):
         self.ports = ()
         self.state = "done"
         self.done_ms = 0
+        self.back_at = time.ticks_ms()
         print("USB Drive: USB back in %d ms, cards in %d ms" % (
             self.usb_ms, time.ticks_diff(time.ticks_ms(), t)))
 
@@ -264,6 +272,11 @@ class UsbDriveApp(app.App):
 
     # ---- input --------------------------------------------------------------
 
+    def _opened(self, event):
+        """Opened again from the launcher: share again."""
+        if event.app is self and self.state == "left":
+            self.state = "start"
+
     def _down(self, event):
         button = event.button
         if BUTTON_TYPES["CANCEL"] in button:
@@ -273,12 +286,15 @@ class UsbDriveApp(app.App):
                 else:
                     self.confirm = True
             elif self.state != "returning":
-                self.state = "start"
+                # Not "start": update() can still be called before the badge has put this away,
+                # and would share the cards again with nobody looking.
+                self.state = "left"
                 self.minimise()
         elif BUTTON_TYPES["CONFIRM"] in button:
             if self.state == "sharing":
                 self.confirm = False
-            elif self.state != "returning":
+            elif self.state != "returning" and (
+                    self.back_at is None or time.ticks_diff(time.ticks_ms(), self.back_at) > LATE_MS):
                 self._start()
 
     # ---- running ------------------------------------------------------------
@@ -389,7 +405,7 @@ class UsbDriveApp(app.App):
             y = -20 - (len(rows) - 1) * 11
             for i, row in enumerate(rows):
                 line(row, y + i * 22, BAD if self.state == "nocard" else OK, 18)
-            line("C: share again" if self.state == "done" else "C: try again", 30, MUTED, 15)
+            line("C: share again" if self.state in ("done", "left") else "C: try again", 30, MUTED, 15)
             line("F: leave", 52, MUTED, 15)
         if self.on_screen and self.leds:
             draw_ring(ctx, self.leds)
